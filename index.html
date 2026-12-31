@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Light Wars Web - 3v3 AR + AI + QR</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
   <style>
     :root {
@@ -35,8 +34,8 @@
     button { cursor: pointer; font-weight: 700; }
     .btn-primary { background: #0284c7; border-color: #38bdf8; }
     .btn-secondary { background: #334155; }
-    .hint { font-size: 12px; color: #94a3b8; min-height: 16px; }
-    #qr-canvas { margin: 0 auto; background: #fff; padding: 8px; border-radius: 10px; }
+    .hint { font-size: 12px; color: #94a3b8; min-height: 16px; word-break: break-all; }
+    #qr-img { width: 200px; height: 200px; margin: 0 auto; background: #fff; padding: 8px; border-radius: 10px; object-fit: contain; }
     #scan-video { width: 100%; max-height: 240px; background: #000; border-radius: 10px; object-fit: cover; }
 
     /* 3v3 房間大廳 */
@@ -122,23 +121,19 @@
     .ammo-seg.used { opacity: 0.25; }
     .bolt { color: #fb7185; font-size: 18px; margin-top: 2px; }
 
+    /* 中央第一人稱漆彈槍插畫 */
     .gun-view {
       position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 2;
-      width: min(360px, 52vw); height: 56vh; pointer-events: none;
+      width: min(520px, 82vw); height: 74vh; pointer-events: none;
       display: flex; align-items: flex-end; justify-content: center;
     }
-    .gun-body {
-      width: 150px; height: 210px; border-radius: 70px 70px 12px 12px;
-      background: linear-gradient(145deg, #334155 0%, #0f172a 65%);
-      border: 2px solid rgba(255,255,255,0.22); position: relative;
-      box-shadow: 0 -10px 30px rgba(0,0,0,0.65); transition: transform 0.08s;
+    #gun-svg {
+      width: 100%; height: 100%; max-height: 540px;
+      filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.72));
+      transition: transform 0.08s ease-out;
+      transform-origin: 55% 88%;
     }
-    .gun-body.recoil { transform: translateY(14px) scale(0.97); }
-    .hopper {
-      position: absolute; top: -38px; right: -42px; width: 130px; height: 74px;
-      border-radius: 40px; background: radial-gradient(circle at 35% 30%, #475569, #090d16 75%);
-      border: 2px solid rgba(255,255,255,0.25); transform: rotate(-16deg);
-    }
+    #gun-svg.recoil { transform: translateY(18px) scale(0.96) rotate(-1.5deg); }
 
     .action-circle {
       position: fixed; bottom: 26px; width: 82px; height: 82px; border-radius: 50%;
@@ -184,7 +179,7 @@
   <div id="qr-share-modal" class="modal-backdrop">
     <div class="modal-card" style="text-align:center;">
       <h3>掃描 QR Code 加入房間</h3>
-      <canvas id="qr-canvas" width="200" height="200"></canvas>
+      <img id="qr-img" alt="房間 QR Code" />
       <div class="hint" id="qr-room-label">房號：----</div>
       <div class="row">
         <button class="btn-primary" style="flex:1" onclick="copyRoomLink()">複製邀請連結</button>
@@ -211,18 +206,21 @@
         <button class="pill-btn" onclick="openEntryModal()">&lt;</button>
         <button class="pill-btn" id="btn-share-code" onclick="openQrShare()">QR ----</button>
       </div>
-      <div class="mode-status"><span class="dot-green"></span> 團隊戰 · <span id="player-count">0/6</span></div>
+      <div class="mode-status"><span class="dot-green"></span> 團隊戰 · <span id="player-count">0/6</span> · <span id="lobby-msg"></span></div>
     </div>
 
     <div class="teams-wrap">
       <div class="team-col">
-        <div class="team-head alpha-head"><span>ALPHA <span id="alpha-count">0/3</span></span></div>
+        <div class="team-head alpha-head">
+          <span>ALPHA <span id="alpha-count">0/3</span></span>
+          <button class="pill-btn" style="padding:3px 10px; font-size:12px;" onclick="switchTeam('alpha')">轉 ALPHA</button>
+        </div>
         <div class="slots" id="alpha-slots"></div>
       </div>
       <div class="team-col">
         <div class="team-head bravo-head">
           <span>BRAVO <span id="bravo-count">0/3</span></span>
-          <button class="pill-btn" style="padding:3px 10px; font-size:12px;" onclick="switchTeam()">換隊</button>
+          <button class="pill-btn" style="padding:3px 10px; font-size:12px;" onclick="switchTeam('bravo')">轉 BRAVO</button>
         </div>
         <div class="slots" id="bravo-slots"></div>
       </div>
@@ -271,7 +269,52 @@
       </div>
 
       <div class="gun-view">
-        <div class="gun-body" id="gun-body"><div class="hopper"></div></div>
+        <svg id="gun-svg" viewBox="0 0 520 540" xmlns="http://www.w3.org/2000/svg" aria-label="漆彈槍">
+          <defs>
+            <linearGradient id="hopperGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#334155" />
+              <stop offset="55%" stop-color="#0f172a" />
+              <stop offset="100%" stop-color="#04070d" />
+            </linearGradient>
+            <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#7f1d1d" />
+              <stop offset="45%" stop-color="#1e293b" />
+              <stop offset="100%" stop-color="#090d16" />
+            </linearGradient>
+            <linearGradient id="gloveGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#475569" />
+              <stop offset="65%" stop-color="#1e293b" />
+              <stop offset="100%" stop-color="#0b1120" />
+            </linearGradient>
+          </defs>
+
+          <!-- 後方槍管 / 瞄準基座 -->
+          <path d="M236 285 L248 168 L286 168 L294 285 Z" fill="#1e293b" stroke="#64748b" stroke-width="2" />
+          <rect x="242" y="156" width="48" height="16" rx="4" fill="#334155" />
+          <circle cx="252" cy="161" r="2.5" fill="#94a3b8" />
+          <circle cx="280" cy="161" r="2.5" fill="#94a3b8" />
+
+          <!-- 槍身主體 -->
+          <path d="M210 340 C212 292, 232 274, 272 274 L322 280 L330 330 L292 365 L220 368 Z" fill="url(#bodyGrad)" stroke="#475569" stroke-width="2" />
+          <!-- 槍口剖面 -->
+          <ellipse cx="268" cy="296" rx="22" ry="18" fill="#0f172a" stroke="#94a3b8" stroke-width="3" />
+          <circle cx="268" cy="296" r="10" fill="#020617" />
+
+          <!-- 進彈頸部 -->
+          <path d="M294 278 L334 218 L368 232 L326 296 Z" fill="#334155" stroke="#0f172a" stroke-width="2" />
+
+          <!-- 上方圓形漆彈 Hopper 彈匣 -->
+          <ellipse cx="386" cy="188" rx="88" ry="62" transform="rotate(-14 386 188)" fill="url(#hopperGrad)" stroke="#64748b" stroke-width="3" />
+          <ellipse cx="386" cy="166" rx="54" ry="22" transform="rotate(-14 386 166)" fill="#1e293b" stroke="#94a3b8" stroke-width="2" />
+          <path d="M356 162 Q386 146 418 164" fill="none" stroke="#cbd5e1" stroke-width="2" opacity="0.6" />
+
+          <!-- 戴手套握持的手 -->
+          <path d="M180 540 L194 422 C200 375, 224 345, 265 336 L316 334 C332 336, 338 352, 326 368 L302 396 L326 404 C336 414, 332 430, 316 440 L328 456 C334 468, 324 482, 308 488 L314 540 Z" fill="url(#gloveGrad)" stroke="#64748b" stroke-width="2.5" />
+          <!-- 指節護甲 -->
+          <rect x="248" y="346" width="38" height="22" rx="8" transform="rotate(-10 248 346)" fill="#64748b" opacity="0.85" />
+          <path d="M214 402 C245 390, 286 392, 314 408" fill="none" stroke="#0f172a" stroke-width="4" />
+          <path d="M212 438 C248 426, 290 430, 318 446" fill="none" stroke="#0f172a" stroke-width="4" />
+        </svg>
       </div>
 
       <button class="action-circle" id="btn-aim" onclick="toggleAim()">瞄準</button>
@@ -292,12 +335,10 @@
     let clientConn = null;
     let aimZoom = false;
 
-    // MediaPipe 狀態
     let detector = null;
     let personBoxes = [];
     let aiLoopTimer = null;
 
-    // 彈藥條初始化
     const ammoBarsEl = document.getElementById('ammo-bars');
     for (let i = 0; i < MAX_AMMO; i++) {
       const seg = document.createElement('div');
@@ -305,7 +346,6 @@
       ammoBarsEl.appendChild(seg);
     }
 
-    // 讀取網址 ?room=XXXX 自動填入
     const urlRoom = new URLSearchParams(location.search).get('room');
     if (urlRoom) {
       document.getElementById('inp-code').value = urlRoom.slice(0, 4);
@@ -319,25 +359,40 @@
     window.openEntryModal = () => document.getElementById('entry-modal').classList.add('open');
     function closeEntryModal() { document.getElementById('entry-modal').classList.remove('open'); }
 
+    function setLobbyMsg(msg) {
+      const el = document.getElementById('lobby-msg');
+      if (el) el.textContent = msg;
+    }
+
     function getInviteUrl() {
       const u = new URL(location.href);
-      u.searchParams.set('room', roomCode);
+      u.searchParams.set('room', roomCode || '8801');
       return u.toString();
     }
 
     window.openQrShare = () => {
-      if (!roomCode) return;
-      document.getElementById('qr-room-label').textContent = `房號：${roomCode}`;
-      QRCode.toCanvas(document.getElementById('qr-canvas'), getInviteUrl(), { width: 200 }, () => {});
+      if (!roomCode) roomCode = '8801';
+      const inviteUrl = getInviteUrl();
+      const img = document.getElementById('qr-img');
+      const label = document.getElementById('qr-room-label');
+      label.textContent = `房號：${roomCode}（若圖片未顯示請複製連結）`;
+      img.onerror = () => {
+        label.textContent = `房號：${roomCode}（QR 服務逾時，請直接複製連結分享）`;
+      };
+      img.src = `https://quickchart.io/qr?size=220&margin=1&text=${encodeURIComponent(inviteUrl)}`;
       document.getElementById('qr-share-modal').classList.add('open');
     };
     window.closeQrShare = () => document.getElementById('qr-share-modal').classList.remove('open');
-    window.copyRoomLink = () => {
-      navigator.clipboard?.writeText(getInviteUrl());
-      alert('邀請連結已複製');
+    window.copyRoomLink = async () => {
+      const url = getInviteUrl();
+      try {
+        await navigator.clipboard?.writeText(url);
+        alert('邀請連結已複製');
+      } catch (_) {
+        prompt('請手動複製邀請連結：', url);
+      }
     };
 
-    // QR Code 掃碼加入
     let scanStream = null, scanRaf = null;
     window.openQrScanner = async () => {
       const modal = document.getElementById('qr-scan-modal');
@@ -385,8 +440,12 @@
       document.getElementById('qr-scan-modal').classList.remove('open');
     };
 
-    function findFreeSlot(team) {
-      const used = new Set(Object.values(state.players).filter(p => p.team === team).map(p => p.slot));
+    function findFreeSlot(team, excludeId = null) {
+      const used = new Set(
+        Object.entries(state.players)
+          .filter(([id, p]) => id !== excludeId && p.team === team)
+          .map(([, p]) => p.slot)
+      );
       for (let i = 0; i < 3; i++) if (!used.has(i)) return i;
       return -1;
     }
@@ -412,7 +471,10 @@
         closeEntryModal(); showScreen('lobby-screen'); renderLobby();
       });
       peer.on('connection', (conn) => {
-        conn.on('open', () => { conns[conn.peer] = conn; });
+        conn.on('open', () => {
+          conns[conn.peer] = conn;
+          conn.send({ type: 'SYNC', state, hitTargetId: null });
+        });
         conn.on('data', (msg) => handleHostMsg(conn.peer, msg));
         conn.on('close', () => { delete conns[conn.peer]; delete state.players[conn.peer]; syncAll(); });
       });
@@ -435,6 +497,7 @@
           closeEntryModal(); showScreen('lobby-screen');
         });
         clientConn.on('data', (msg) => applySync(msg));
+        clientConn.on('error', (e) => { setLobbyMsg('連線錯誤:' + e.type); });
       });
       peer.on('error', (e) => { document.getElementById('entry-hint').textContent = '加入失敗：' + e.type; });
     };
@@ -451,9 +514,21 @@
       } else if (msg.type === 'SWITCH_TEAM') {
         const p = state.players[senderId];
         if (!p) return;
-        const nextTeam = p.team === 'alpha' ? 'bravo' : 'alpha';
-        const slot = findFreeSlot(nextTeam);
-        if (slot !== -1) { p.team = nextTeam; p.slot = slot; p.ready = false; syncAll(); }
+        const targetTeam = (msg.team === 'alpha' || msg.team === 'bravo')
+          ? msg.team
+          : (p.team === 'alpha' ? 'bravo' : 'alpha');
+        if (p.team === targetTeam) return;
+        const slot = findFreeSlot(targetTeam, senderId);
+        if (slot === -1) {
+          setLobbyMsg(`${targetTeam.toUpperCase()} 已滿 (3/3)`);
+          syncAll();
+          return;
+        }
+        p.team = targetTeam;
+        p.slot = slot;
+        p.ready = false;
+        setLobbyMsg('');
+        syncAll();
       } else if (msg.type === 'HIT') {
         const target = state.players[msg.targetId];
         if (target && target.hp > 0) { target.hp = Math.max(0, target.hp - msg.dmg); syncAll(msg.targetId); }
@@ -482,7 +557,17 @@
     }
 
     window.toggleFairPlay = () => { if (isHost) { state.fairPlay = !state.fairPlay; syncAll(); } };
-    window.switchTeam = () => isHost ? handleHostMsg(myId, { type: 'SWITCH_TEAM' }) : clientConn?.send({ type: 'SWITCH_TEAM' });
+
+    window.switchTeam = (targetTeam) => {
+      if (!state.players[myId]) return;
+      if (isHost) {
+        handleHostMsg(myId, { type: 'SWITCH_TEAM', team: targetTeam });
+      } else if (clientConn && clientConn.open) {
+        clientConn.send({ type: 'SWITCH_TEAM', team: targetTeam });
+      } else {
+        setLobbyMsg('尚未連上主機');
+      }
+    };
 
     function allPlayersReady() {
       const list = Object.values(state.players);
@@ -530,14 +615,13 @@
           const [, p] = found;
           div.className = 'slot filled' + (isBravo ? ' bravo-slot' : '') + (p.ready ? ' is-ready' : '');
           div.innerHTML = `<div><div class="slot-num">0${slot + 1}</div><div class="slot-name">${p.name}</div></div>
-            <div class="gun-sil">AR BLASTER</div>
+            <div class="gun-sil">PAINTBALL</div>
             <div class="slot-foot"><span class="${p.ready ? 'tag-ready' : 'tag-wait'}">${p.ready ? '已準備' : '待命'}</span>${p.isHost ? '<span class="tag-host">房主</span>' : ''}</div>`;
         }
         wrap.appendChild(div);
       }
     }
 
-    // MediaPipe AI 初始化與偵測
     async function initMediaPipe() {
       if (detector) return;
       const aiEl = document.getElementById('ai-status');
@@ -580,7 +664,6 @@
       const ctx = canvas.getContext('2d');
       aiLoopTimer = setInterval(() => {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        // 畫中央準星
         const cx = canvas.width / 2, cy = canvas.height * 0.45;
         let locked = false;
 
@@ -633,7 +716,7 @@
       if (me.ammo <= 0) { me.ammo = MAX_AMMO; renderBattle(); return; }
       me.ammo -= 1;
 
-      const gun = document.getElementById('gun-body');
+      const gun = document.getElementById('gun-svg');
       gun.classList.add('recoil');
       setTimeout(() => gun.classList.remove('recoil'), 90);
 
