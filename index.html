@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Light Wars Web - 3v3 AR + AI + QR</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <style>
+    :root {
+      --alpha: #27a8ff;
+      --bravo: #ff5c8a;
+      --ready: #2ea44f;
+      --bg-lobby: radial-gradient(circle at 30% 20%, #1d4ed8 0%, #0f172a 55%, #070b14 100%);
+    }
+    * { box-sizing: border-box; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #070b14; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .screen { position: fixed; inset: 0; display: none; }
+    .screen.active { display: flex; }
+
+    /* 連線與 QR 彈窗 */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+      background: rgba(5, 10, 22, 0.88); backdrop-filter: blur(6px); padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: min(440px, 94vw); background: #111c33; border: 1px solid rgba(148,163,184,0.35);
+      border-radius: 14px; padding: 18px; display: grid; gap: 10px;
+    }
+    .modal-card h2, .modal-card h3 { margin: 0; font-size: 18px; }
+    .row { display: flex; gap: 8px; }
+    input, select, button { border-radius: 8px; border: 1px solid rgba(148,163,184,0.35); font-size: 14px; padding: 10px 12px; color: #fff; background: #1b2b4b; }
+    button { cursor: pointer; font-weight: 700; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; }
+    .btn-secondary { background: #334155; }
+    .hint { font-size: 12px; color: #94a3b8; min-height: 16px; }
+    #qr-canvas { margin: 0 auto; background: #fff; padding: 8px; border-radius: 10px; }
+    #scan-video { width: 100%; max-height: 240px; background: #000; border-radius: 10px; object-fit: cover; }
+
+    /* 3v3 房間大廳 */
+    #lobby-screen {
+      flex-direction: column; justify-content: space-between; padding: 12px 18px 14px;
+      background: var(--bg-lobby);
+    }
+    .lobby-bg-grid {
+      position: fixed; inset: 0; pointer-events: none; opacity: 0.22;
+      background: repeating-linear-gradient(-55deg, transparent 0 18px, rgba(255,255,255,0.12) 18px 20px);
+    }
+    .lobby-top { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; }
+    .top-left { display: flex; gap: 8px; align-items: center; }
+    .pill-btn { background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.22); padding: 7px 14px; border-radius: 6px; font-size: 13px; }
+    .mode-status { font-size: 13px; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+    .dot-green { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; }
+
+    .teams-wrap { position: relative; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: stretch; flex: 1; margin: 10px 0; }
+    .team-col { display: flex; flex-direction: column; gap: 6px; }
+    .team-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 800; letter-spacing: 1px; }
+    .alpha-head { border-left: 3px solid var(--alpha); padding-left: 8px; }
+    .bravo-head { border-left: 3px solid var(--bravo); padding-left: 8px; }
+    .slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; }
+    .slot {
+      position: relative; border-radius: 6px; border: 1px solid rgba(255,255,255,0.25);
+      background: linear-gradient(180deg, rgba(30,64,175,0.35), rgba(15,23,42,0.65));
+      display: flex; flex-direction: column; justify-content: space-between; padding: 8px; overflow: hidden;
+    }
+    .slot.bravo-slot { border-color: rgba(255,92,138,0.45); background: linear-gradient(180deg, rgba(136,19,55,0.28), rgba(15,23,42,0.68)); }
+    .slot.empty { align-items: center; justify-content: center; color: rgba(255,255,255,0.75); font-size: 12px; gap: 6px; }
+    .slot.filled.is-ready { box-shadow: inset 0 0 0 2px #4ade80; }
+    .slot-num { font-size: 28px; font-weight: 900; font-style: italic; line-height: 1; opacity: 0.9; }
+    .slot-name { font-size: 13px; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gun-sil { height: 42px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #cbd5e1; border: 1px dashed rgba(255,255,255,0.18); border-radius: 4px; }
+    .slot-foot { display: flex; justify-content: space-between; font-size: 11px; }
+    .tag-host { color: #fde047; font-weight: 700; }
+    .tag-ready { color: #4ade80; font-weight: 700; }
+    .tag-wait { color: #cbd5e1; }
+
+    .lobby-bottom { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    .fair-box { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+    .fair-row { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; }
+    .switch { width: 46px; height: 24px; border-radius: 12px; background: #64748b; position: relative; border: none; padding: 0; }
+    .switch.on { background: #22c55e; }
+    .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+    .switch.on::after { transform: translateX(22px); }
+
+    .action-area { display: flex; align-items: center; gap: 10px; }
+    .ready-status { font-size: 12px; color: #cbd5e1; text-align: right; }
+    #btn-ready-start {
+      min-width: 240px; height: 54px; font-size: 19px; letter-spacing: 3px;
+      background: var(--ready); border: 1px solid #4ade80; border-radius: 6px;
+    }
+    #btn-ready-start:disabled { background: #3f4f46; border-color: #64748b; color: #cbd5e1; }
+
+    /* AR 戰鬥 HUD */
+    #battle-screen { position: relative; background: #000; }
+    #camera-video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+    #fx-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+    .hud { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+
+    .pause-btn {
+      position: fixed; top: 14px; left: 18px; width: 42px; height: 42px; border-radius: 50%;
+      background: rgba(15,23,42,0.55); border: 1px solid rgba(255,255,255,0.5);
+      display: flex; align-items: center; justify-content: center; font-weight: 800; pointer-events: auto;
+    }
+    .hp-wrap { position: fixed; top: 74px; left: 28px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .hp-num { font-size: 14px; font-weight: 700; text-shadow: 0 1px 4px #000; }
+    .hp-track { width: 6px; height: 150px; background: rgba(255,255,255,0.28); border-radius: 3px; overflow: hidden; display: flex; align-items: flex-end; }
+    #battle-hp-fill { width: 100%; height: 100%; background: #fff; transition: height 0.18s; }
+
+    .radar-pill {
+      position: fixed; left: 12px; top: 50%; transform: translateY(-50%);
+      width: 34px; height: 132px; border-radius: 17px; background: #05070c;
+      border: 1px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center;
+    }
+    .radar-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; }
+
+    .ammo-wrap { position: fixed; top: 72px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+    .ammo-text { font-size: 14px; font-weight: 700; text-shadow: 0 1px 4px #000; }
+    #ammo-bars { display: flex; flex-direction: column; gap: 3px; }
+    .ammo-seg { width: 18px; height: 4px; background: #fff; border-radius: 1px; }
+    .ammo-seg.used { opacity: 0.25; }
+    .bolt { color: #fb7185; font-size: 18px; margin-top: 2px; }
+
+    .gun-view {
+      position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 2;
+      width: min(360px, 52vw); height: 56vh; pointer-events: none;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
+    .gun-body {
+      width: 150px; height: 210px; border-radius: 70px 70px 12px 12px;
+      background: linear-gradient(145deg, #334155 0%, #0f172a 65%);
+      border: 2px solid rgba(255,255,255,0.22); position: relative;
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.65); transition: transform 0.08s;
+    }
+    .gun-body.recoil { transform: translateY(14px) scale(0.97); }
+    .hopper {
+      position: absolute; top: -38px; right: -42px; width: 130px; height: 74px;
+      border-radius: 40px; background: radial-gradient(circle at 35% 30%, #475569, #090d16 75%);
+      border: 2px solid rgba(255,255,255,0.25); transform: rotate(-16deg);
+    }
+
+    .action-circle {
+      position: fixed; bottom: 26px; width: 82px; height: 82px; border-radius: 50%;
+      border: 1.5px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.08);
+      color: rgba(255,255,255,0.85); font-size: 13px; font-weight: 700; pointer-events: auto;
+    }
+    #btn-aim { left: 15%; }
+    #btn-fire { right: 15%; }
+    #btn-fire:active { background: rgba(239,68,68,0.45); }
+
+    #hit-flash { position: fixed; inset: 0; z-index: 12; pointer-events: none; box-shadow: inset 0 0 0 rgba(255,0,0,0); transition: box-shadow 0.12s; }
+    .target-strip {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4;
+      pointer-events: auto; display: flex; gap: 6px; align-items: center;
+      background: rgba(0,0,0,0.6); padding: 4px 8px; border-radius: 8px; font-size: 11px;
+    }
+    .target-strip select { padding: 4px 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+
+  <!-- 連線設定彈窗 -->
+  <div id="entry-modal" class="modal-backdrop open">
+    <div class="modal-card">
+      <h2>LIGHT WARS 3v3 連線</h2>
+      <input id="inp-name" placeholder="玩家名稱 (例: WAYNE)" maxlength="12" value="WAYNE" />
+      <select id="sel-team">
+        <option value="alpha">ALPHA 隊</option>
+        <option value="bravo">BRAVO 隊</option>
+      </select>
+      <button class="btn-primary" onclick="createRoom()">開房 (主機)</button>
+      <div class="row">
+        <input id="inp-code" placeholder="輸入 4 碼房號" maxlength="4" style="flex:1; letter-spacing:3px;" />
+        <button class="btn-secondary" onclick="joinRoom()">加入</button>
+        <button class="btn-secondary" onclick="openQrScanner()">掃碼</button>
+      </div>
+      <div class="hint" id="entry-hint">支援 QR Code 帶入房號與 MediaPipe AI 人體框鎖定。</div>
+      <button class="btn-secondary" onclick="previewLobbyLocal()">略過連線，預覽房間 UI</button>
+    </div>
+  </div>
+
+  <!-- 主機 QR Code 分享彈窗 -->
+  <div id="qr-share-modal" class="modal-backdrop">
+    <div class="modal-card" style="text-align:center;">
+      <h3>掃描 QR Code 加入房間</h3>
+      <canvas id="qr-canvas" width="200" height="200"></canvas>
+      <div class="hint" id="qr-room-label">房號：----</div>
+      <div class="row">
+        <button class="btn-primary" style="flex:1" onclick="copyRoomLink()">複製邀請連結</button>
+        <button class="btn-secondary" onclick="closeQrShare()">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 從屬端掃碼彈窗 -->
+  <div id="qr-scan-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3>掃描主機 QR Code</h3>
+      <video id="scan-video" playsinline muted></video>
+      <div class="hint" id="scan-status">將鏡頭對準主機 QR Code...</div>
+      <button class="btn-secondary" onclick="closeQrScanner()">取消掃描</button>
+    </div>
+  </div>
+
+  <!-- 3v3 房間大廳 -->
+  <section id="lobby-screen" class="screen">
+    <div class="lobby-bg-grid"></div>
+    <div class="lobby-top">
+      <div class="top-left">
+        <button class="pill-btn" onclick="openEntryModal()">&lt;</button>
+        <button class="pill-btn" id="btn-share-code" onclick="openQrShare()">QR ----</button>
+      </div>
+      <div class="mode-status"><span class="dot-green"></span> 團隊戰 · <span id="player-count">0/6</span></div>
+    </div>
+
+    <div class="teams-wrap">
+      <div class="team-col">
+        <div class="team-head alpha-head"><span>ALPHA <span id="alpha-count">0/3</span></span></div>
+        <div class="slots" id="alpha-slots"></div>
+      </div>
+      <div class="team-col">
+        <div class="team-head bravo-head">
+          <span>BRAVO <span id="bravo-count">0/3</span></span>
+          <button class="pill-btn" style="padding:3px 10px; font-size:12px;" onclick="switchTeam()">換隊</button>
+        </div>
+        <div class="slots" id="bravo-slots"></div>
+      </div>
+    </div>
+
+    <div class="lobby-bottom">
+      <div class="fair-box">
+        <div class="fair-row">
+          <span>公平對決</span>
+          <button class="switch" id="fair-switch" onclick="toggleFairPlay()"></button>
+        </div>
+        <span style="color:#cbd5e1">升級效果生效</span>
+      </div>
+
+      <div class="action-area">
+        <div class="ready-status" id="ready-summary">等待玩家準備</div>
+        <button id="btn-ready-start" onclick="onReadyOrStartClick()">準備</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- AR 戰鬥畫面 -->
+  <section id="battle-screen" class="screen">
+    <video id="camera-video" autoplay playsinline muted></video>
+    <canvas id="fx-canvas"></canvas>
+    <div id="hit-flash"></div>
+
+    <div class="target-strip">
+      <span id="ai-status">AI: 載入中</span>
+      <select id="target-select"><option value="">測試目標：等待連線</option></select>
+      <button class="pill-btn" style="padding:2px 8px; font-size:11px;" onclick="backToLobby()">回房間</button>
+    </div>
+
+    <div class="hud">
+      <button class="pause-btn" onclick="backToLobby()">II</button>
+      <div class="hp-wrap">
+        <div class="hp-num" id="battle-hp-num">500</div>
+        <div class="hp-track"><div id="battle-hp-fill"></div></div>
+      </div>
+      <div class="radar-pill"><div class="radar-dot"></div></div>
+
+      <div class="ammo-wrap">
+        <div class="ammo-text"><span id="ammo-cur">19</span>/19</div>
+        <div id="ammo-bars"></div>
+        <div class="bolt">&#9889;</div>
+      </div>
+
+      <div class="gun-view">
+        <div class="gun-body" id="gun-body"><div class="hopper"></div></div>
+      </div>
+
+      <button class="action-circle" id="btn-aim" onclick="toggleAim()">瞄準</button>
+      <button class="action-circle" id="btn-fire" onclick="fireShot()">射擊</button>
+    </div>
+  </section>
+
+  <script type="module">
+    import { ObjectDetector, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
+
+    const PREFIX = 'lw3v3-';
+    const MAX_HP = 500;
+    const MAX_AMMO = 19;
+
+    let peer = null, isHost = false, roomCode = '', myId = 'local-1';
+    let conns = {};
+    let state = { status: 'lobby', fairPlay: false, players: {} };
+    let clientConn = null;
+    let aimZoom = false;
+
+    // MediaPipe 狀態
+    let detector = null;
+    let personBoxes = [];
+    let aiLoopTimer = null;
+
+    // 彈藥條初始化
+    const ammoBarsEl = document.getElementById('ammo-bars');
+    for (let i = 0; i < MAX_AMMO; i++) {
+      const seg = document.createElement('div');
+      seg.className = 'ammo-seg';
+      ammoBarsEl.appendChild(seg);
+    }
+
+    // 讀取網址 ?room=XXXX 自動填入
+    const urlRoom = new URLSearchParams(location.search).get('room');
+    if (urlRoom) {
+      document.getElementById('inp-code').value = urlRoom.slice(0, 4);
+      document.getElementById('entry-hint').textContent = `已從連結帶入房號 ${urlRoom.slice(0, 4)}，輸入暱稱後按「加入」。`;
+    }
+
+    function showScreen(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+    window.openEntryModal = () => document.getElementById('entry-modal').classList.add('open');
+    function closeEntryModal() { document.getElementById('entry-modal').classList.remove('open'); }
+
+    function getInviteUrl() {
+      const u = new URL(location.href);
+      u.searchParams.set('room', roomCode);
+      return u.toString();
+    }
+
+    window.openQrShare = () => {
+      if (!roomCode) return;
+      document.getElementById('qr-room-label').textContent = `房號：${roomCode}`;
+      QRCode.toCanvas(document.getElementById('qr-canvas'), getInviteUrl(), { width: 200 }, () => {});
+      document.getElementById('qr-share-modal').classList.add('open');
+    };
+    window.closeQrShare = () => document.getElementById('qr-share-modal').classList.remove('open');
+    window.copyRoomLink = () => {
+      navigator.clipboard?.writeText(getInviteUrl());
+      alert('邀請連結已複製');
+    };
+
+    // QR Code 掃碼加入
+    let scanStream = null, scanRaf = null;
+    window.openQrScanner = async () => {
+      const modal = document.getElementById('qr-scan-modal');
+      const video = document.getElementById('scan-video');
+      const status = document.getElementById('scan-status');
+      modal.classList.add('open');
+      try {
+        scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = scanStream;
+        await video.play();
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        const tick = () => {
+          if (video.readyState === video.HAVE_ENOUGH_DATA) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(img.data, img.width, img.height);
+            if (code?.data) {
+              let extracted = code.data.trim();
+              try {
+                const parsed = new URL(extracted);
+                extracted = parsed.searchParams.get('room') || extracted;
+              } catch (_) {}
+              extracted = extracted.slice(0, 4);
+              document.getElementById('inp-code').value = extracted;
+              status.textContent = `已掃描房號：${extracted}`;
+              closeQrScanner();
+              joinRoom();
+              return;
+            }
+          }
+          scanRaf = requestAnimationFrame(tick);
+        };
+        scanRaf = requestAnimationFrame(tick);
+      } catch (e) {
+        status.textContent = '無法開啟掃碼鏡頭：' + e.message;
+      }
+    };
+    window.closeQrScanner = () => {
+      cancelAnimationFrame(scanRaf);
+      scanStream?.getTracks().forEach(t => t.stop());
+      scanStream = null;
+      document.getElementById('qr-scan-modal').classList.remove('open');
+    };
+
+    function findFreeSlot(team) {
+      const used = new Set(Object.values(state.players).filter(p => p.team === team).map(p => p.slot));
+      for (let i = 0; i < 3; i++) if (!used.has(i)) return i;
+      return -1;
+    }
+
+    window.previewLobbyLocal = () => {
+      isHost = true; roomCode = '8801'; myId = 'host-local';
+      state.players = {
+        [myId]: { name: (document.getElementById('inp-name').value || 'WAYNE').toUpperCase(), team: 'alpha', slot: 0, ready: false, isHost: true, hp: MAX_HP, ammo: MAX_AMMO }
+      };
+      closeEntryModal(); showScreen('lobby-screen'); renderLobby();
+    };
+
+    window.createRoom = () => {
+      const name = (document.getElementById('inp-name').value || 'WAYNE').trim().toUpperCase();
+      const team = document.getElementById('sel-team').value;
+      roomCode = String(Math.floor(1000 + Math.random() * 9000));
+      isHost = true;
+      document.getElementById('entry-hint').textContent = '建立主機中...';
+      peer = new Peer(PREFIX + roomCode);
+      peer.on('open', (id) => {
+        myId = id;
+        state.players = { [id]: { name, team, slot: 0, ready: false, isHost: true, hp: MAX_HP, ammo: MAX_AMMO } };
+        closeEntryModal(); showScreen('lobby-screen'); renderLobby();
+      });
+      peer.on('connection', (conn) => {
+        conn.on('open', () => { conns[conn.peer] = conn; });
+        conn.on('data', (msg) => handleHostMsg(conn.peer, msg));
+        conn.on('close', () => { delete conns[conn.peer]; delete state.players[conn.peer]; syncAll(); });
+      });
+      peer.on('error', (e) => { document.getElementById('entry-hint').textContent = '建房失敗：' + e.type; });
+    };
+
+    window.joinRoom = () => {
+      const name = (document.getElementById('inp-name').value || 'PLAYER').trim().toUpperCase();
+      const team = document.getElementById('sel-team').value;
+      const code = (document.getElementById('inp-code').value || '').trim();
+      if (!code) return;
+      isHost = false; roomCode = code;
+      document.getElementById('entry-hint').textContent = '連線至房間 ' + code + ' ...';
+      peer = new Peer();
+      peer.on('open', (id) => {
+        myId = id;
+        clientConn = peer.connect(PREFIX + code);
+        clientConn.on('open', () => {
+          clientConn.send({ type: 'JOIN', name, team });
+          closeEntryModal(); showScreen('lobby-screen');
+        });
+        clientConn.on('data', (msg) => applySync(msg));
+      });
+      peer.on('error', (e) => { document.getElementById('entry-hint').textContent = '加入失敗：' + e.type; });
+    };
+
+    function handleHostMsg(senderId, msg) {
+      if (msg.type === 'JOIN') {
+        let team = msg.team, slot = findFreeSlot(team);
+        if (slot === -1) { team = team === 'alpha' ? 'bravo' : 'alpha'; slot = findFreeSlot(team); }
+        if (slot === -1) return;
+        state.players[senderId] = { name: msg.name, team, slot, ready: false, isHost: false, hp: MAX_HP, ammo: MAX_AMMO };
+        syncAll();
+      } else if (msg.type === 'READY') {
+        if (state.players[senderId]) { state.players[senderId].ready = !!msg.ready; syncAll(); }
+      } else if (msg.type === 'SWITCH_TEAM') {
+        const p = state.players[senderId];
+        if (!p) return;
+        const nextTeam = p.team === 'alpha' ? 'bravo' : 'alpha';
+        const slot = findFreeSlot(nextTeam);
+        if (slot !== -1) { p.team = nextTeam; p.slot = slot; p.ready = false; syncAll(); }
+      } else if (msg.type === 'HIT') {
+        const target = state.players[msg.targetId];
+        if (target && target.hp > 0) { target.hp = Math.max(0, target.hp - msg.dmg); syncAll(msg.targetId); }
+      }
+    }
+
+    function syncAll(hitTargetId = null) {
+      const payload = { type: 'SYNC', state, hitTargetId };
+      Object.values(conns).forEach(c => { if (c.open) c.send(payload); });
+      applySync(payload);
+    }
+
+    function applySync(msg) {
+      if (msg.type !== 'SYNC') return;
+      state = msg.state;
+      if (state.status === 'playing') {
+        showScreen('battle-screen');
+        startCameraAndAI();
+        renderBattle();
+      } else {
+        stopAILoop();
+        showScreen('lobby-screen');
+        renderLobby();
+      }
+      if (msg.hitTargetId === myId) flashHit();
+    }
+
+    window.toggleFairPlay = () => { if (isHost) { state.fairPlay = !state.fairPlay; syncAll(); } };
+    window.switchTeam = () => isHost ? handleHostMsg(myId, { type: 'SWITCH_TEAM' }) : clientConn?.send({ type: 'SWITCH_TEAM' });
+
+    function allPlayersReady() {
+      const list = Object.values(state.players);
+      return list.length >= 1 && list.every(p => p.ready);
+    }
+
+    window.onReadyOrStartClick = () => {
+      const me = state.players[myId];
+      if (!me) return;
+      if (isHost && allPlayersReady()) { state.status = 'playing'; syncAll(); return; }
+      const nextReady = !me.ready;
+      if (isHost) handleHostMsg(myId, { type: 'READY', ready: nextReady });
+      else clientConn?.send({ type: 'READY', ready: nextReady });
+    };
+
+    function renderLobby() {
+      document.getElementById('btn-share-code').textContent = `QR ${roomCode || '----'}`;
+      const players = Object.values(state.players);
+      document.getElementById('player-count').textContent = players.length + '/6';
+      document.getElementById('alpha-count').textContent = players.filter(p => p.team === 'alpha').length + '/3';
+      document.getElementById('bravo-count').textContent = players.filter(p => p.team === 'bravo').length + '/3';
+      document.getElementById('fair-switch').classList.toggle('on', !!state.fairPlay);
+      renderTeamSlots('alpha-slots', 'alpha', false);
+      renderTeamSlots('bravo-slots', 'bravo', true);
+
+      const me = state.players[myId];
+      const readyCount = players.filter(p => p.ready).length;
+      const btn = document.getElementById('btn-ready-start');
+      document.getElementById('ready-summary').textContent = `已準備 ${readyCount}/${players.length}`;
+      if (isHost && allPlayersReady()) btn.textContent = '開始遊戲';
+      else btn.textContent = me?.ready ? '取消準備' : '準備';
+    }
+
+    function renderTeamSlots(elId, team, isBravo) {
+      const wrap = document.getElementById(elId);
+      wrap.innerHTML = '';
+      const entries = Object.entries(state.players).filter(([, p]) => p.team === team);
+      for (let slot = 0; slot < 3; slot++) {
+        const found = entries.find(([, p]) => p.slot === slot);
+        const div = document.createElement('div');
+        if (!found) {
+          div.className = 'slot empty' + (isBravo ? ' bravo-slot' : '');
+          div.innerHTML = `<div style="font-size:24px">+</div>${slot === 0 && !isBravo ? '<div>邀請</div>' : ''}`;
+        } else {
+          const [, p] = found;
+          div.className = 'slot filled' + (isBravo ? ' bravo-slot' : '') + (p.ready ? ' is-ready' : '');
+          div.innerHTML = `<div><div class="slot-num">0${slot + 1}</div><div class="slot-name">${p.name}</div></div>
+            <div class="gun-sil">AR BLASTER</div>
+            <div class="slot-foot"><span class="${p.ready ? 'tag-ready' : 'tag-wait'}">${p.ready ? '已準備' : '待命'}</span>${p.isHost ? '<span class="tag-host">房主</span>' : ''}</div>`;
+        }
+        wrap.appendChild(div);
+      }
+    }
+
+    // MediaPipe AI 初始化與偵測
+    async function initMediaPipe() {
+      if (detector) return;
+      const aiEl = document.getElementById('ai-status');
+      try {
+        const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+        detector = await ObjectDetector.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',
+            delegate: 'GPU'
+          },
+          scoreThreshold: 0.48,
+          categoryAllowlist: ['person'],
+          runningMode: 'VIDEO'
+        });
+        aiEl.textContent = 'AI: 就緒';
+      } catch (_) {
+        aiEl.textContent = 'AI: 手動模式';
+      }
+    }
+
+    let camStarted = false;
+    async function startCameraAndAI() {
+      const canvas = document.getElementById('fx-canvas');
+      canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+      if (!camStarted) {
+        camStarted = true;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+          document.getElementById('camera-video').srcObject = stream;
+        } catch (_) {}
+      }
+      initMediaPipe();
+      startAILoop();
+    }
+
+    function startAILoop() {
+      stopAILoop();
+      const video = document.getElementById('camera-video');
+      const canvas = document.getElementById('fx-canvas');
+      const ctx = canvas.getContext('2d');
+      aiLoopTimer = setInterval(() => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // 畫中央準星
+        const cx = canvas.width / 2, cy = canvas.height * 0.45;
+        let locked = false;
+
+        if (detector && video.readyState >= 2) {
+          const res = detector.detectForVideo(video, performance.now());
+          const sx = canvas.width / video.videoWidth;
+          const sy = canvas.height / video.videoHeight;
+          personBoxes = res.detections.map(d => ({
+            x: d.boundingBox.originX * sx,
+            y: d.boundingBox.originY * sy,
+            w: d.boundingBox.width * sx,
+            h: d.boundingBox.height * sy
+          }));
+          personBoxes.forEach(b => {
+            const hitCenter = cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h;
+            if (hitCenter) locked = true;
+            ctx.strokeStyle = hitCenter ? '#ef4444' : '#38bdf8';
+            ctx.lineWidth = hitCenter ? 3 : 2;
+            ctx.strokeRect(b.x, b.y, b.w, b.h);
+          });
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+        ctx.strokeStyle = locked ? '#ef4444' : '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }, 110);
+    }
+
+    function stopAILoop() {
+      if (aiLoopTimer) { clearInterval(aiLoopTimer); aiLoopTimer = null; }
+    }
+
+    window.backToLobby = () => {
+      if (!isHost) return;
+      state.status = 'lobby';
+      Object.values(state.players).forEach(p => { p.hp = MAX_HP; p.ammo = MAX_AMMO; p.ready = false; });
+      syncAll();
+    };
+
+    window.toggleAim = () => {
+      aimZoom = !aimZoom;
+      document.getElementById('camera-video').style.transform = aimZoom ? 'scale(1.25)' : 'scale(1)';
+    };
+
+    window.fireShot = () => {
+      const me = state.players[myId];
+      if (!me || me.hp <= 0) return;
+      if (me.ammo <= 0) { me.ammo = MAX_AMMO; renderBattle(); return; }
+      me.ammo -= 1;
+
+      const gun = document.getElementById('gun-body');
+      gun.classList.add('recoil');
+      setTimeout(() => gun.classList.remove('recoil'), 90);
+
+      const c = document.getElementById('fx-canvas');
+      const ctx = c.getContext('2d');
+      ctx.beginPath();
+      ctx.moveTo(c.width * 0.54, c.height * 0.62);
+      ctx.lineTo(c.width * 0.5, c.height * 0.45);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      const cx = c.width / 2, cy = c.height * 0.45;
+      const aiHit = personBoxes.some(b => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h);
+      const targetId = document.getElementById('target-select').value;
+      const dmg = aiHit ? 100 : 50;
+      if (targetId && (aiHit || !detector)) {
+        if (isHost) handleHostMsg(myId, { type: 'HIT', targetId, dmg });
+        else clientConn?.send({ type: 'HIT', targetId, dmg });
+      }
+      renderBattle();
+    };
+
+    function renderBattle() {
+      const me = state.players[myId];
+      if (!me) return;
+      document.getElementById('battle-hp-num').textContent = me.hp;
+      document.getElementById('battle-hp-fill').style.height = (me.hp / MAX_HP * 100) + '%';
+      document.getElementById('ammo-cur').textContent = me.ammo;
+      [...ammoBarsEl.children].forEach((seg, i) => seg.classList.toggle('used', i >= me.ammo));
+
+      const sel = document.getElementById('target-select');
+      const others = Object.entries(state.players).filter(([id]) => id !== myId);
+      sel.innerHTML = others.length
+        ? others.map(([id, p]) => `<option value="${id}">${p.team.toUpperCase()} - ${p.name} (${p.hp})</option>`).join('')
+        : '<option value="">測試目標：無其他玩家</option>';
+    }
+
+    function flashHit() {
+      const el = document.getElementById('hit-flash');
+      el.style.boxShadow = 'inset 0 0 90px 35px rgba(255,0,0,0.8)';
+      navigator.vibrate?.([120, 60, 120]);
+      setTimeout(() => { el.style.boxShadow = 'inset 0 0 0 rgba(255,0,0,0)'; }, 220);
+    }
+  </script>
+</body>
+</html>
