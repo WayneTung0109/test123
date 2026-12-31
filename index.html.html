@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AR Laser Tag 3v3 連線測試</title>
+  <!-- 引入 PeerJS (WebRTC P2P 套件) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0f19; color: #fff; font-family: system-ui, -apple-system, sans-serif; }
+
+    /* 大廳介面 */
+    #lobby {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, #0b0f19 0%, #1a1f35 100%);
+      padding: 20px; gap: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 2px; color: #00f0ff; text-shadow: 0 0 10px #00f0ff; }
+    .card {
+      width: 100%; max-width: 340px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.15); border-radius: 12px; padding: 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    input, select, button {
+      width: 100%; padding: 12px; border-radius: 8px; border: none; font-size: 16px;
+    }
+    input, select { background: #1e263d; color: #fff; border: 1px solid #334166; }
+    .btn-host { background: #00c8ff; color: #000; font-weight: bold; }
+    .btn-join { background: #ff4757; color: #fff; font-weight: bold; }
+    #status-msg { font-size: 13px; color: #ffd166; text-align: center; min-height: 18px; }
+
+    /* 遊戲畫面分層 */
+    #game-screen { display: none; position: fixed; inset: 0; }
+    #camera-video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+    #fx-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+
+    /* HUD 層 */
+    #hud { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; pointer-events: none; }
+    .hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .badge { background: rgba(0,0,0,0.65); border: 1px solid rgba(255,255,255,0.2); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+    .hp-bar-wrap { width: 130px; height: 14px; background: rgba(0,0,0,0.7); border: 1px solid #fff; border-radius: 7px; overflow: hidden; margin-top: 4px; }
+    #my-hp-bar { width: 100%; height: 100%; background: #2ed573; transition: width 0.2s, background 0.2s; }
+
+    /* 玩家狀態清單 */
+    #player-list { background: rgba(0,0,0,0.55); border-radius: 8px; padding: 6px 8px; font-size: 11px; max-width: 170px; line-height: 1.5; }
+    .red-txt { color: #ff6b81; }
+    .blue-txt { color: #70a1ff; }
+
+    /* 中央準星 */
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 44px; height: 44px; border: 2px solid #00f0ff; border-radius: 50%;
+      z-index: 3; pointer-events: none; box-shadow: 0 0 8px rgba(0,240,255,0.7);
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: #00f0ff;
+    }
+    #crosshair::before { top: 50%; left: -8px; right: -8px; height: 2px; transform: translateY(-50%); }
+    #crosshair::after { left: 50%; top: -8px; bottom: -8px; width: 2px; transform: translateX(-50%); }
+
+    /* 底部操作區 */
+    .hud-bottom { display: flex; flex-direction: column; gap: 10px; align-items: center; pointer-events: auto; }
+    .target-bar { display: flex; gap: 8px; width: 100%; max-width: 360px; }
+    .btn-fire {
+      width: 140px; height: 140px; border-radius: 50%;
+      background: radial-gradient(circle, #ff4757 0%, #b31222 100%);
+      border: 4px solid rgba(255,255,255,0.8); color: #fff; font-size: 22px; font-weight: bold;
+      box-shadow: 0 0 25px rgba(255,71,87,0.7);
+    }
+    .btn-fire:active { transform: scale(0.92); }
+    .btn-fire:disabled { background: #555; box-shadow: none; opacity: 0.6; }
+
+    /* 受擊紅框閃爍 & 陣亡遮罩 */
+    #hit-flash { position: fixed; inset: 0; z-index: 10; pointer-events: none; box-shadow: inset 0 0 80px 30px rgba(255,0,0,0); transition: box-shadow 0.1s; }
+    #dead-overlay {
+      display: none; position: fixed; inset: 0; z-index: 15; background: rgba(120,0,0,0.75);
+      flex-direction: column; align-items: center; justify-content: center; gap: 15px; text-align: center;
+    }
+    #dead-overlay button { width: auto; padding: 12px 28px; background: #fff; color: #000; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+  <!-- 1. 大廳介面 -->
+  <div id="lobby">
+    <h1>LIGHT WARS WEB</h1>
+    <div class="card">
+      <input type="text" id="player-name" placeholder="輸入你的暱稱 (例: 紅隊1號)" maxlength="10" />
+      <select id="team-select">
+        <option value="red">🔴 加入紅隊 (RED)</option>
+        <option value="blue">🔵 加入藍隊 (BLUE)</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <button class="btn-host" onclick="startAsHost()">建立房間 (當主機 Host)</button>
+      <hr style="width:100%; border:0; border-top:1px solid rgba(255,255,255,0.15);" />
+      <input type="text" id="room-input" placeholder="輸入 4 碼房號 (例: 8241)" maxlength="4" style="text-align:center; letter-spacing:4px; font-weight:bold;" />
+      <button class="btn-join" onclick="startAsClient()">加入房間 (當從屬端 Client)</button>
+    </div>
+    <div id="status-msg"></div>
+  </div>
+
+  <!-- 2. 遊戲戰鬥畫面 -->
+  <div id="game-screen">
+    <video id="camera-video" autoplay playsinline muted></video>
+    <canvas id="fx-canvas"></canvas>
+    <div id="crosshair"></div>
+    <div id="hit-flash"></div>
+
+    <div id="hud">
+      <div class="hud-top">
+        <div class="badge">
+          <div>房號: <b id="hud-room">----</b> (<span id="hud-role">--</span>)</div>
+          <div>HP: <b id="my-hp-text">100</b> / 100</div>
+          <div class="hp-bar-wrap"><div id="my-hp-bar"></div></div>
+        </div>
+        <div id="player-list">連線玩家載入中...</div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="target-bar">
+          <!-- 測試階段：手動選擇要命中的敵方玩家 (之後可替換為 AI 自動鎖定) -->
+          <select id="target-select">
+            <option value="">🎯 等待其他玩家加入...</option>
+          </select>
+        </div>
+        <button id="fire-btn" class="btn-fire" onclick="fireLaser()">FIRE</button>
+      </div>
+    </div>
+
+    <!-- 陣亡畫面 -->
+    <div id="dead-overlay">
+      <h2 style="font-size:32px; margin:0;">你已陣亡！</h2>
+      <p>返回復活點後點擊復活</p>
+      <button onclick="requestRespawn()">立即復活 (HP 100)</button>
+    </div>
+  </div>
+
+  <script>
+    // Peer ID 前綴，避免跟全球其他 PeerJS 使用者撞名
+    const ROOM_PREFIX = 'lwar-tw-test-';
+
+    let peer = null;
+    let isHost = false;
+    let roomCode = '';
+    let myId = '';
+    let myName = '';
+    let myTeam = 'red';
+
+    // 主機專用：記錄所有連線與全域遊戲狀態
+    let hostConns = {}; // { peerId: DataConnection }
+    let gameState = {}; // { peerId: { name, team, hp, alive } }
+
+    // 從屬端專用：連往主機的連線
+    let clientConn = null;
+
+    // 音效產生器 (雷射聲)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playLaserSound() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(900, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(120, audioCtx.currentTime + 0.15);
+      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.16);
+    }
+
+    function setStatus(msg) {
+      document.getElementById('status-msg').textContent = msg;
+    }
+
+    function getUserInfo() {
+      myName = document.getElementById('player-name').value.trim() || ('玩家' + Math.floor(Math.random() * 90 + 10));
+      myTeam = document.getElementById('team-select').value;
+    }
+
+    // 啟動手機後置鏡頭
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        document.getElementById('camera-video').srcObject = stream;
+      } catch (err) {
+        alert('無法開啟相機（請確認使用 HTTPS 網址並允許相機權限）。仍可繼續測試連線！');
+      }
+      resizeCanvas();
+    }
+
+    function resizeCanvas() {
+      const c = document.getElementById('fx-canvas');
+      c.width = window.innerWidth;
+      c.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // 進入遊戲畫面
+    function enterGameUI() {
+      document.getElementById('lobby').style.display = 'none';
+      document.getElementById('game-screen').style.display = 'block';
+      document.getElementById('hud-room').textContent = roomCode;
+      document.getElementById('hud-role').textContent = isHost ? '主機' : '從屬端';
+      initCamera();
+    }
+
+    // ================= 主機端邏輯 =================
+    function startAsHost() {
+      getUserInfo();
+      isHost = true;
+      roomCode = String(Math.floor(1000 + Math.random() * 9000)); // 產生 4 碼房號
+      const hostPeerId = ROOM_PREFIX + roomCode;
+      setStatus('正在建立房間 ' + roomCode + ' ...');
+
+      peer = new Peer(hostPeerId);
+
+      peer.on('open', (id) => {
+        myId = id;
+        gameState[myId] = { name: myName, team: myTeam, hp: 100, alive: true };
+        enterGameUI();
+        renderHUD();
+      });
+
+      peer.on('connection', (conn) => {
+        conn.on('open', () => {
+          hostConns[conn.peer] = conn;
+        });
+
+        conn.on('data', (data) => {
+          handleHostMessage(conn.peer, data);
+        });
+
+        conn.on('close', () => {
+          delete hostConns[conn.peer];
+          delete gameState[conn.peer];
+          broadcastState();
+        });
+      });
+
+      peer.on('error', (err) => {
+        setStatus('主機建立失敗: ' + err.type + ' (請重試)');
+      });
+    }
+
+    function handleHostMessage(senderId, data) {
+      if (data.type === 'JOIN') {
+        gameState[senderId] = { name: data.name, team: data.team, hp: 100, alive: true };
+        broadcastState();
+      } else if (data.type === 'HIT') {
+        const target = gameState[data.targetId];
+        if (target && target.alive) {
+          target.hp = Math.max(0, target.hp - data.damage);
+          if (target.hp === 0) target.alive = false;
+          broadcastState(data.targetId); // 帶上受擊者 ID 觸發震動閃紅
+        }
+      } else if (data.type === 'RESPAWN') {
+        if (gameState[senderId]) {
+          gameState[senderId].hp = 100;
+          gameState[senderId].alive = true;
+          broadcastState();
+        }
+      }
+    }
+
+    function broadcastState(hitTargetId = null) {
+      const payload = { type: 'STATE_SYNC', state: gameState, hitTargetId };
+      // 廣播給所有從屬端
+      Object.values(hostConns).forEach(conn => {
+        if (conn.open) conn.send(payload);
+      });
+      // 主機自己也更新畫面
+      applyStateSync(gameState, hitTargetId);
+    }
+
+    // ================= 從屬端邏輯 =================
+    function startAsClient() {
+      getUserInfo();
+      const inputCode = document.getElementById('room-input').value.trim();
+      if (inputCode.length !== 4) {
+        setStatus('請輸入正確的 4 碼房號！');
+        return;
+      }
+      isHost = false;
+      roomCode = inputCode;
+      setStatus('正在連線至房間 ' + roomCode + ' ...');
+
+      peer = new Peer(); // 由 PeerJS 自動分配 ID
+
+      peer.on('open', (id) => {
+        myId = id;
+        clientConn = peer.connect(ROOM_PREFIX + roomCode);
+
+        clientConn.on('open', () => {
+          clientConn.send({ type: 'JOIN', name: myName, team: myTeam });
+          enterGameUI();
+        });
+
+        clientConn.on('data', (data) => {
+          if (data.type === 'STATE_SYNC') {
+            applyStateSync(data.state, data.hitTargetId);
+          }
+        });
+
+        clientConn.on('close', () => {
+          alert('與主機斷線，請重新整理網頁。');
+        });
+      });
+
+      peer.on('error', (err) => {
+        setStatus('連線失敗: 找不到房號 ' + roomCode + ' (' + err.type + ')');
+      });
+    }
+
+    // ================= 共用遊戲邏輯 =================
+    function applyStateSync(newState, hitTargetId) {
+      gameState = newState;
+      renderHUD();
+      if (hitTargetId === myId) {
+        triggerHitFeedback();
+      }
+    }
+
+    function renderHUD() {
+      const me = gameState[myId];
+      if (me) {
+        document.getElementById('my-hp-text').textContent = me.hp;
+        const bar = document.getElementById('my-hp-bar');
+        bar.style.width = me.hp + '%';
+        bar.style.background = me.hp > 50 ? '#2ed573' : (me.hp > 25 ? '#ffa502' : '#ff4757');
+
+        document.getElementById('dead-overlay').style.display = me.alive ? 'none' : 'flex';
+        document.getElementById('fire-btn').disabled = !me.alive;
+      }
+
+      // 更新右上角玩家清單
+      const listEl = document.getElementById('player-list');
+      listEl.innerHTML = Object.entries(gameState).map(([id, p]) => {
+        const cls = p.team === 'red' ? 'red-txt' : 'blue-txt';
+        const tag = id === myId ? ' (你)' : '';
+        return `<div class="${cls}">${p.team === 'red' ? '紅' : '藍'} | ${p.name}${tag}: ${p.alive ? p.hp + 'HP' : '陣亡'}</div>`;
+      }).join('');
+
+      // 更新下方目標下拉選單（只列出別人）
+      const selectEl = document.getElementById('target-select');
+      const prevVal = selectEl.value;
+      const others = Object.entries(gameState).filter(([id, p]) => id !== myId);
+      if (others.length === 0) {
+        selectEl.innerHTML = '<option value="">🎯 等待其他玩家加入...</option>';
+      } else {
+        selectEl.innerHTML = others.map(([id, p]) =>
+          `<option value="${id}">瞄準: ${p.team === 'red' ? '🔴' : '🔵'} ${p.name} (${p.alive ? p.hp + 'HP' : '已陣亡'})</option>`
+        ).join('');
+        if (others.some(([id]) => id === prevVal)) selectEl.value = prevVal;
+      }
+    }
+
+    // 畫出雷射光束特效
+    function drawLaserBeam() {
+      const c = document.getElementById('fx-canvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+
+      ctx.beginPath();
+      ctx.moveTo(c.width * 0.85, c.height * 0.9); // 右下角槍口
+      ctx.lineTo(c.width * 0.5, c.height * 0.5);  // 中央準星
+      ctx.strokeStyle = myTeam === 'red' ? '#ff4757' : '#00f0ff';
+      ctx.lineWidth = 10;
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = myTeam === 'red' ? '#ff4757' : '#00f0ff';
+      ctx.stroke();
+
+      setTimeout(() => ctx.clearRect(0, 0, c.width, c.height), 90);
+    }
+
+    // 開火！
+    function fireLaser() {
+      const me = gameState[myId];
+      if (!me || !me.alive) return;
+
+      playLaserSound();
+      drawLaserBeam();
+      if (navigator.vibrate) navigator.vibrate(40);
+
+      const targetId = document.getElementById('target-select').value;
+      if (!targetId) return;
+
+      const hitPayload = { type: 'HIT', targetId, damage: 25 };
+      if (isHost) {
+        handleHostMessage(myId, hitPayload);
+      } else if (clientConn && clientConn.open) {
+        clientConn.send(hitPayload);
+      }
+    }
+
+    // 受擊回饋（閃紅框 + 長震動）
+    function triggerHitFeedback() {
+      const flash = document.getElementById('hit-flash');
+      flash.style.boxShadow = 'inset 0 0 80px 40px rgba(255,0,0,0.85)';
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      setTimeout(() => { flash.style.boxShadow = 'inset 0 0 80px 30px rgba(255,0,0,0)'; }, 250);
+    }
+
+    // 請求復活
+    function requestRespawn() {
+      if (isHost) {
+        handleHostMessage(myId, { type: 'RESPAWN' });
+      } else if (clientConn && clientConn.open) {
+        clientConn.send({ type: 'RESPAWN' });
+      }
+    }
+  </script>
+</body>
+</html>
